@@ -17,6 +17,11 @@ public partial class Form1 : Form
     // «Пульт» отмены текущей загрузки (занятие 14, п. 4.4)
     private CancellationTokenSource? _loadCts;
 
+    // Постраничный вывод: сколько записей на странице и где мы сейчас
+    private const int PageSize = 50;
+    private int _page = 1;
+    private int _totalPages = 1;
+
     public Form1()
     {
         InitializeComponent();
@@ -26,17 +31,18 @@ public partial class Form1 : Form
 
     // ===== Задание 2. Загрузка списка =====
 
-    private async Task<List<Product>> LoadProductsAsync(
-        CancellationToken cancellationToken)
+    private async Task<PagedResult<ProductListItem>> LoadProductsAsync(
+        int page, CancellationToken cancellationToken)
     {
         // Искусственная задержка из практической работы №5 уменьшена с 2000 до 50 мс:
         // иначе замер показывает задержку, а не работу программы (практическая работа №7).
         await Task.Delay(50, cancellationToken);
 
-        List<Product>? items =
-            await _http.GetFromJsonAsync<List<Product>>(
-                "api/products", cancellationToken);
-        return items ?? new List<Product>();
+        PagedResult<ProductListItem>? result =
+            await _http.GetFromJsonAsync<PagedResult<ProductListItem>>(
+                $"api/products?page={page}&pageSize={PageSize}",
+                cancellationToken);
+        return result ?? new PagedResult<ProductListItem>();
     }
 
     private async void loadButton_Click(object sender, EventArgs e)
@@ -49,16 +55,22 @@ public partial class Form1 : Form
         {
             // Замер 1: запрос к серверу (сеть + разбор JSON)
             var queryTimer = Stopwatch.StartNew();
-            List<Product> items = await LoadProductsAsync(cts.Token);
+            PagedResult<ProductListItem> result =
+                await LoadProductsAsync(_page, cts.Token);
             queryTimer.Stop();
 
             // Замер 2: привязка данных к таблице
             var gridTimer = Stopwatch.StartNew();
-            productsGrid.DataSource = items;
+            productsGrid.DataSource = result.Items;
             SetupGridHeaders();
             gridTimer.Stop();
 
-            statusLabel.Text = $"Записей: {items.Count} | запрос {queryTimer.ElapsedMilliseconds} мс | таблица {gridTimer.ElapsedMilliseconds} мс";
+            _totalPages = Math.Max(1,
+                (int)Math.Ceiling(result.Total / (double)PageSize));
+            _page = Math.Min(_page, _totalPages);
+            UpdatePager();
+
+            statusLabel.Text = $"Всего: {result.Total} | на странице: {result.Items.Count} | запрос {queryTimer.ElapsedMilliseconds} мс | таблица {gridTimer.ElapsedMilliseconds} мс";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -94,9 +106,9 @@ public partial class Form1 : Form
     private void syncLoadButton_Click(object sender, EventArgs e)
     {
         statusLabel.Text = "Синхронная загрузка...";
-        List<Product> items =
-            LoadProductsAsync(CancellationToken.None).Result;
-        productsGrid.DataSource = items;   // сюда выполнение не дойдёт
+        PagedResult<ProductListItem> result =
+            LoadProductsAsync(_page, CancellationToken.None).Result;
+        productsGrid.DataSource = result.Items;   // сюда выполнение не дойдёт
     }
 
     // ===== Задание 4. Добавление записи =====
@@ -184,7 +196,7 @@ public partial class Form1 : Form
 
     private async void deleteButton_Click(object sender, EventArgs e)
     {
-        if (productsGrid.CurrentRow?.DataBoundItem is not Product selected)
+        if (productsGrid.CurrentRow?.DataBoundItem is not ProductListItem selected)
         {
             ShowWarning("Выберите товар в таблице.");
             return;
@@ -244,6 +256,93 @@ public partial class Form1 : Form
             loadButton.PerformClick();   // обновить таблицу
     }
 
+    // ===== Страницы списка (практическая работа №7) =====
+
+    private void prevButton_Click(object sender, EventArgs e)
+    {
+        if (_page > 1)
+        {
+            _page--;
+            loadButton.PerformClick();
+        }
+    }
+
+    private void nextButton_Click(object sender, EventArgs e)
+    {
+        if (_page < _totalPages)
+        {
+            _page++;
+            loadButton.PerformClick();
+        }
+    }
+
+    private void UpdatePager()
+    {
+        pageLabel.Text = $"Страница {_page} из {_totalPages}";
+    }
+
+    // ===== Карточка товара: полные данные (с остатком) по двойному щелчку =====
+
+    private async void productsGrid_CellDoubleClick(
+        object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 ||
+            productsGrid.Rows[e.RowIndex].DataBoundItem is not ProductListItem selected)
+            return;
+
+        SetBusy(true, "Загрузка карточки...");
+
+        try
+        {
+            HttpResponseMessage response =
+                await _http.GetAsync($"api/products/{selected.Id}");
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                statusLabel.Text = "Товар уже удалён";
+                ShowWarning("Такого товара уже нет на сервере.");
+            }
+            else if (response.IsSuccessStatusCode)
+            {
+                Product? product =
+                    await response.Content.ReadFromJsonAsync<Product>();
+                if (product is not null)
+                {
+                    statusLabel.Text = "Карточка товара открыта";
+                    MessageBox.Show(
+                        $"Название: {product.Name}" + Environment.NewLine +
+                        $"Категория: {product.Category}" + Environment.NewLine +
+                        $"Цена: {product.Price} руб." + Environment.NewLine +
+                        $"Остаток на складе: {product.Stock} шт.",
+                        "Карточка товара",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            else
+            {
+                int code = (int)response.StatusCode;
+                statusLabel.Text = $"Ошибка сервера: {code}";
+                ShowWarning("Сервер не смог показать карточку товара. " +
+                    "Попробуйте позже.");
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            statusLabel.Text = "Сервер не ответил вовремя";
+            ShowWarning("Сервер не ответил за 10 секунд. Попробуйте позже.");
+        }
+        catch (HttpRequestException ex)
+        {
+            statusLabel.Text = "Нет связи с сервером";
+            ShowWarning("Нет связи с сервером. Проверьте, запущен ли " +
+                "сервис." + Environment.NewLine + ex.Message);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     // ===== Справка в момент работы: подсказки, примеры, F1 =====
 
     private void SetupHelp()
@@ -263,7 +362,10 @@ public partial class Form1 : Form
         toolTip.SetToolTip(priceNumeric, "Цена за единицу товара, руб.");
         toolTip.SetToolTip(stockNumeric, "Сколько штук товара есть на складе");
         toolTip.SetToolTip(productsGrid,
-            "Список товаров с сервера. Выберите строку, чтобы удалить товар");
+            "Список товаров. Двойной щелчок — карточка товара с остатком; " +
+            "выберите строку, чтобы удалить товар");
+        toolTip.SetToolTip(prevButton, "Предыдущая страница списка");
+        toolTip.SetToolTip(nextButton, "Следующая страница списка");
 
         // 2. Серый текст-пример в пустых полях
         nameTextBox.PlaceholderText = "Например: Игрушка для кошек";
@@ -358,6 +460,8 @@ public partial class Form1 : Form
         loadButton.Enabled = !busy;
         addButton.Enabled = !busy;
         deleteButton.Enabled = !busy;
+        prevButton.Enabled = !busy && _page > 1;
+        nextButton.Enabled = !busy && _page < _totalPages;
         cancelButton.Enabled = busy && _loadCts is not null;
         progressBar.Visible = busy;
         if (status.Length > 0)
@@ -367,11 +471,10 @@ public partial class Form1 : Form
     // Русские заголовки столбцов таблицы
     private void SetupGridHeaders()
     {
-        SetHeader(nameof(Product.Id), "№");
-        SetHeader(nameof(Product.Name), "Название");
-        SetHeader(nameof(Product.Category), "Категория");
-        SetHeader(nameof(Product.Price), "Цена, руб.");
-        SetHeader(nameof(Product.Stock), "Остаток, шт.");
+        SetHeader(nameof(ProductListItem.Id), "№");
+        SetHeader(nameof(ProductListItem.Name), "Название");
+        SetHeader(nameof(ProductListItem.Category), "Категория");
+        SetHeader(nameof(ProductListItem.Price), "Цена, руб.");
     }
 
     private void SetHeader(string propertyName, string headerText)

@@ -12,6 +12,7 @@ builder.Services.AddSwaggerGen(options =>
     options.IncludeXmlComments(
         Path.Combine(AppContext.BaseDirectory, xmlFile));
 });
+builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IProductRepository,
     InMemoryProductRepository>();
 

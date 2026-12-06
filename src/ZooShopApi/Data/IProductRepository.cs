@@ -16,4 +16,15 @@ public interface IProductRepository
 
     Task<bool> DeleteAsync(
         int id, CancellationToken cancellationToken = default);
+
+    /// <summary>Сколько всего товаров в хранилище.</summary>
+    Task<int> CountAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Одна страница товаров (номер страницы — с 1).</summary>
+    Task<IReadOnlyList<Product>> GetPageAsync(
+        int page, int pageSize, CancellationToken cancellationToken = default);
+
+    /// <summary>Список различных категорий товаров.</summary>
+    Task<IReadOnlyList<string>> GetCategoriesAsync(
+        CancellationToken cancellationToken = default);
 }

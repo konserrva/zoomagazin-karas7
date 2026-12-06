@@ -46,6 +46,9 @@ namespace ZooDesk
             label2 = new Label();
             nameTextBox = new TextBox();
             label1 = new Label();
+            prevButton = new Button();
+            nextButton = new Button();
+            pageLabel = new Label();
             toolTip = new ToolTip(components);
             errorProvider = new ErrorProvider(components);
             helpProvider = new HelpProvider();
@@ -115,7 +118,7 @@ namespace ZooDesk
             // statusLabel
             // 
             statusLabel.AutoSize = true;
-            statusLabel.Location = new Point(421, 40);
+            statusLabel.Location = new Point(300, 70);
             statusLabel.Name = "statusLabel";
             statusLabel.Size = new Size(45, 15);
             statusLabel.TabIndex = 5;
@@ -127,12 +130,13 @@ namespace ZooDesk
             productsGrid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             productsGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             productsGrid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            productsGrid.Location = new Point(12, 65);
+            productsGrid.Location = new Point(12, 95);
             productsGrid.Name = "productsGrid";
             productsGrid.ReadOnly = true;
             productsGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            productsGrid.Size = new Size(860, 300);
+            productsGrid.Size = new Size(860, 270);
             productsGrid.TabIndex = 6;
+            productsGrid.CellDoubleClick += productsGrid_CellDoubleClick;
             // 
             // groupBox1
             // 
@@ -232,6 +236,35 @@ namespace ZooDesk
             label1.TabIndex = 11;
             label1.Text = "Название";
             // 
+            // prevButton
+            // 
+            prevButton.Location = new Point(12, 66);
+            prevButton.Name = "prevButton";
+            prevButton.Size = new Size(75, 23);
+            prevButton.TabIndex = 9;
+            prevButton.Text = "◄ Назад";
+            prevButton.UseVisualStyleBackColor = true;
+            prevButton.Click += prevButton_Click;
+            // 
+            // nextButton
+            // 
+            nextButton.Location = new Point(190, 66);
+            nextButton.Name = "nextButton";
+            nextButton.Size = new Size(75, 23);
+            nextButton.TabIndex = 10;
+            nextButton.Text = "Вперёд ►";
+            nextButton.UseVisualStyleBackColor = true;
+            nextButton.Click += nextButton_Click;
+            // 
+            // pageLabel
+            // 
+            pageLabel.AutoSize = true;
+            pageLabel.Location = new Point(93, 70);
+            pageLabel.Name = "pageLabel";
+            pageLabel.Size = new Size(95, 15);
+            pageLabel.TabIndex = 11;
+            pageLabel.Text = "Страница 1 из 1";
+            // 
             // errorProvider
             // 
             errorProvider.ContainerControl = this;
@@ -271,6 +304,9 @@ namespace ZooDesk
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(884, 524);
             Controls.Add(menuStrip);
+            Controls.Add(pageLabel);
+            Controls.Add(nextButton);
+            Controls.Add(prevButton);
             Controls.Add(groupBox1);
             Controls.Add(productsGrid);
             Controls.Add(statusLabel);
@@ -313,6 +349,9 @@ namespace ZooDesk
         private Button addButton;
         private NumericUpDown stockNumeric;
         private NumericUpDown priceNumeric;
+        private Button prevButton;
+        private Button nextButton;
+        private Label pageLabel;
         private ToolTip toolTip;
         private ErrorProvider errorProvider;
         private HelpProvider helpProvider;

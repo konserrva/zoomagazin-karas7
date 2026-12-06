@@ -15,6 +15,9 @@ public class InMemoryProductRepository : IProductRepository
                 Category = "Аксессуары", Price = 890m, Stock = 15 },
     };
 
+    // Второй индекс: поиск по номеру без перебора списка (практическая работа №7)
+    private readonly Dictionary<int, Product> _byId = new();
+
     // Сколько тестовых товаров добавить для замеров (практическая работа №7)
     private const int SeedCount = 10_000;
 
@@ -40,6 +43,10 @@ public class InMemoryProductRepository : IProductRepository
                 Stock = (i * 13) % 200,
             });
         }
+
+        // Словарь строится один раз после заполнения списка
+        foreach (Product item in _items)
+            _byId[item.Id] = item;
     }
 
     public Task<IReadOnlyList<Product>> GetAllAsync(
@@ -57,7 +64,8 @@ public class InMemoryProductRepository : IProductRepository
     {
         lock (_sync)
         {
-            return Task.FromResult(_items.FirstOrDefault(p => p.Id == id));
+            return Task.FromResult(
+                _byId.TryGetValue(id, out Product? item) ? item : null);
         }
     }
 
@@ -68,6 +76,7 @@ public class InMemoryProductRepository : IProductRepository
         {
             product.Id = _nextId++;
             _items.Add(product);
+            _byId[product.Id] = product;   // поддерживаем словарь
             return Task.FromResult(product);
         }
     }
@@ -78,7 +87,45 @@ public class InMemoryProductRepository : IProductRepository
         lock (_sync)
         {
             int removed = _items.RemoveAll(p => p.Id == id);
+            _byId.Remove(id);   // поддерживаем словарь
             return Task.FromResult(removed > 0);
+        }
+    }
+
+    public Task<int> CountAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_sync)
+        {
+            return Task.FromResult(_items.Count);
+        }
+    }
+
+    public Task<IReadOnlyList<Product>> GetPageAsync(
+        int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        lock (_sync)
+        {
+            // Сортировка обязательна: без неё страницы «перемешиваются»
+            IReadOnlyList<Product> items = _items
+                .OrderBy(p => p.Name)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+            return Task.FromResult(items);
+        }
+    }
+
+    public Task<IReadOnlyList<string>> GetCategoriesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        lock (_sync)
+        {
+            IReadOnlyList<string> categories = _items
+                .Select(p => p.Category)
+                .Distinct()
+                .OrderBy(c => c)
+                .ToList();
+            return Task.FromResult(categories);
         }
     }
 }

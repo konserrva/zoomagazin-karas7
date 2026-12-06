@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 using ZooShopApi.Data;
 using ZooShopApi.Models;
 
@@ -10,31 +11,97 @@ namespace ZooShopApi.Controllers;
 [Route("api/[controller]")]
 public class ProductsController : ControllerBase
 {
+    private const int MaxPageSize = 200;
+    private const string CategoriesCacheKey = "categories";
+
     private readonly IProductRepository _repository;
+    private readonly IMemoryCache _cache;
     private readonly ILogger<ProductsController> _logger;
 
     public ProductsController(
         IProductRepository repository,
+        IMemoryCache cache,
         ILogger<ProductsController> logger)
     {
         _repository = repository;
+        _cache = cache;
         _logger = logger;
     }
 
-    // GET /api/products
-    /// <summary>Возвращает список всех товаров.</summary>
-    /// <response code="200">Список товаров (может быть пустым).</response>
+    // GET /api/products?page=2&pageSize=50
+    /// <summary>Возвращает одну страницу списка товаров.</summary>
+    /// <remarks>
+    /// Товары отсортированы по названию. В списке нет остатка на складе:
+    /// его можно узнать в карточке товара (запрос по номеру).
+    /// Размер страницы ограничен 200 записями.
+    /// </remarks>
+    /// <param name="page">Номер страницы, начиная с 1.</param>
+    /// <param name="pageSize">Размер страницы (от 1 до 200).</param>
+    /// <response code="200">Страница товаров и общее количество записей.</response>
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<Product>>> GetAll(
+    public async Task<ActionResult<PagedResult<ProductListItem>>> GetAll(
+        int page = 1, int pageSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+
+        int total = await _repository.CountAsync(cancellationToken);
+        IReadOnlyList<Product> items =
+            await _repository.GetPageAsync(page, pageSize, cancellationToken);
+
+        var result = new PagedResult<ProductListItem>
+        {
+            Items = items.Select(p => new ProductListItem
+            {
+                Id = p.Id,
+                Name = p.Name,
+                Category = p.Category,
+                Price = p.Price,
+            }).ToList(),
+            Total = total,
+            Page = page,
+            PageSize = pageSize,
+        };
+        return Ok(result);
+    }
+
+    // GET /api/products/categories
+    /// <summary>Возвращает список категорий товаров.</summary>
+    /// <remarks>Результат кэшируется на 10 минут.</remarks>
+    /// <response code="200">Список категорий.</response>
+    [HttpGet("categories")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<string>>> GetCategories(
         CancellationToken cancellationToken)
     {
-        var items = await _repository.GetAllAsync(cancellationToken);
-        return Ok(items);
+        IReadOnlyList<string>? categories =
+            await _cache.GetOrCreateAsync(CategoriesCacheKey, async entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10);
+                _logger.LogInformation(
+                    "Категории читаются из хранилища (в кэше их не было)");
+                return await _repository.GetCategoriesAsync(cancellationToken);
+            });
+
+        return Ok(categories);
+    }
+
+    // POST /api/products/reset-cache
+    /// <summary>Сбрасывает кэш списка категорий.</summary>
+    /// <response code="204">Кэш сброшен.</response>
+    [HttpPost("reset-cache")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public IActionResult ResetCache()
+    {
+        _cache.Remove(CategoriesCacheKey);
+        _logger.LogInformation("Кэш категорий сброшен");
+        return NoContent();
     }
 
     // GET /api/products/2
-    /// <summary>Возвращает товар по номеру.</summary>
+    /// <summary>Возвращает товар по номеру (полная карточка, с остатком).</summary>
     /// <param name="id">Номер товара.</param>
     /// <response code="200">Товар найден.</response>
     /// <response code="404">Товара с таким номером нет.</response>
@@ -97,6 +164,7 @@ public class ProductsController : ControllerBase
 
         Product created =
             await _repository.AddAsync(product, cancellationToken);
+        _cache.Remove(CategoriesCacheKey);   // категории могли измениться
         _logger.LogInformation("Добавлен товар {ProductId}", created.Id);
 
         return CreatedAtAction(
@@ -115,6 +183,8 @@ public class ProductsController : ControllerBase
         int id, CancellationToken cancellationToken)
     {
         bool deleted = await _repository.DeleteAsync(id, cancellationToken);
+        if (deleted)
+            _cache.Remove(CategoriesCacheKey);   // категории могли измениться
         return deleted ? NoContent() : NotFound();
     }
 }
